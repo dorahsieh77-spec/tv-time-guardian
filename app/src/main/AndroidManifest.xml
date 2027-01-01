@@ -107,7 +107,8 @@
         <receiver
             android:name=".service.ConfigReceiver"
             android:enabled="true"
-            android:exported="true">
+            android:exported="true"
+            android:permission="android.permission.WRITE_SECURE_SETTINGS">
             <intent-filter>
                 <action android:name="com.tvguardian.app.ACTION_CONFIGURE" />
             </intent-filter>

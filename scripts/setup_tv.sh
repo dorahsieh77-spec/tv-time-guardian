@@ -19,7 +19,7 @@ fi
 
 TV_ADDR="${1:-}"
 BOT_TOKEN="${2:-}"
-PARENT_PIN="${3:-0000}"
+PARENT_PIN="${3:-}"
 WEEKDAY_MIN="${4:-30}"
 WEEKEND_MIN="${5:-60}"
 HDMI1_NAME="${HDMI1_NAME:-HDMI 1}"
@@ -28,14 +28,19 @@ HDMI3_NAME="${HDMI3_NAME:-HDMI 3}"
 
 if [[ -z "$TV_ADDR" ]]; then
   echo "用法："
-  echo "  $0 <電視IP:連接埠> [TELEGRAM_BOT_TOKEN] [家長PIN碼] [平日分鐘] [假日分鐘]"
+  echo "  $0 <電視IP:連接埠> [TELEGRAM_BOT_TOKEN] [4位數家長PIN碼] [平日分鐘] [假日分鐘]"
   echo ""
   echo "範例："
-  echo "  $0 192.168.1.100:5555 \"123456789:AAHxxxxxxx\" 1234 30 60"
+  echo "  $0 192.168.1.100:5555 \"123456789:AAHxxxxxxx\" 4829 30 60"
   echo ""
   echo "進階自訂 HDMI 裝置名稱（選填環境變數）："
-  echo "  HDMI1_NAME=\"第四台\" HDMI2_NAME=\"Apple TV\" HDMI3_NAME=\"Switch\" $0 192.168.1.100:5555 \"TOKEN\" 1234 30 60"
+  echo "  HDMI1_NAME=\"第四台\" HDMI2_NAME=\"Apple TV\" HDMI3_NAME=\"Switch\" $0 192.168.1.100:5555 \"TOKEN\" 4829 30 60"
   exit 1
+fi
+
+if [[ -z "$PARENT_PIN" || "$PARENT_PIN" == "0000" ]]; then
+  PARENT_PIN=$(awk 'BEGIN{srand(); printf "%04d", int(1000 + rand() * 8999)}')
+  echo "🔐 未指定安全 PIN 碼（或為預設 0000），已自動產生專屬 4 位數家長 PIN 碼：$PARENT_PIN（請記下！）"
 fi
 
 if [[ ! -f "$APK_PATH" ]]; then
@@ -120,4 +125,5 @@ else
 fi
 
 echo ""
-echo "✅ 全部完成！打開手機 Telegram 對你的 Bot（或家庭群組）傳送 /start 即可開始遙控！"
+echo "✅ 全部完成！請看電視畫面上的「🔑 一次性配對碼（6位數）」，"
+echo "👉 打開手機 Telegram 對你的 Bot（或家庭群組）傳送：/bind <6位數配對碼> 即可安全綁定家長帳號！"

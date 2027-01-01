@@ -96,7 +96,7 @@ echo "4) 啟動電視時間管家..."
 "$ADB" -s "$TV_ADDR" shell am start -n "$PKG/.ui.MainActivity"
 sleep 2
 
-echo "5) 寫入規則設定（平日 ${WEEKDAY_MIN} 分／假日 ${WEEKEND_MIN} 分／PIN ${PARENT_PIN}）..."
+echo "5) 寫入規則設定（平日 ${WEEKDAY_MIN} 分／假日 ${WEEKEND_MIN} 分／家長 PIN 已加密保護）..."
 if [[ -n "$BOT_TOKEN" ]]; then
   "$ADB" -s "$TV_ADDR" shell "am broadcast \
     -a com.tvguardian.app.ACTION_CONFIGURE \

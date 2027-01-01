@@ -161,11 +161,13 @@ class MainActivity : Activity() {
         }
         rightCard.addView(btnConfig, makeBtnParams())
 
-        val btnRotatePair = makeTvButton("🔄 更換一次性 6 位數配對碼").apply {
+        val btnRotatePair = makeTvButton("🔑 顯示一次性配對碼（5 分鐘有效）").apply {
             setOnClickListener {
-                promptPinThen {
-                    prefs.rotatePairingCode()
-                    refreshDashboard()
+                // First-time unbound setup can display code directly; once bound, requires Parent PIN!
+                if (!prefs.hasAnyAuthorizedParent()) {
+                    showPairingCodeDialog()
+                } else {
+                    promptPinThen { showPairingCodeDialog() }
                 }
             }
         }
@@ -235,7 +237,7 @@ class MainActivity : Activity() {
         val hasToken = prefs.botToken.isNotBlank()
         val boundChats = prefs.getAllowedChatIds().size
         val boundUsers = prefs.getAllowedUserIds().size
-        val pairingCode = prefs.getOrCreatePairingCode()
+        val codeRemSec = prefs.getActivePairingCodeRemainingSec()
 
         permStatusTv.text = buildString {
             appendLine("${icon(svc != null)} 背景守護服務（Foreground Service）")
@@ -245,7 +247,11 @@ class MainActivity : Activity() {
             appendLine("${icon(hasUsage)} 使用量存取權限（HDMI / App 切換偵測）")
             appendLine("${icon(hasToken)} Telegram Bot Token：${if (hasToken) "已設定" else "尚未設定"}")
             appendLine("${icon(boundChats > 0 && boundUsers > 0)} 已授權家長：$boundUsers 位（聊天室 $boundChats 個）")
-            append("🔑 一次性配對碼：$pairingCode\n   → 在 Telegram 傳送 /bind $pairingCode 即可授權綁定（用完自動換新）")
+            if (codeRemSec > 0) {
+                append("🔑 一次性配對碼有效中（剩約 ${(codeRemSec + 59) / 60} 分鐘，已隱藏）")
+            } else {
+                append("🔒 一次性配對碼已隱藏（請點右側「顯示一次性配對碼」取得）")
+            }
         }
 
         val usedMin = prefs.getActiveUsedMinutes()
@@ -259,7 +265,7 @@ class MainActivity : Activity() {
             appendLine("• 計時範圍：$scopeLabel")
             appendLine("• 今日已看：$usedMin ／ $limitMin 分鐘")
             appendLine("• 平日／假日上限：${prefs.weekdayLimitMinutes} 分 ／ ${prefs.weekendLimitMinutes} 分")
-            appendLine("• 早晨管制（${prefs.morningStartHour}:00～${prefs.morningEndHour}:00 需同意）：${if (prefs.morningGuardEnabled) "開啟" else "關閉"}")
+            appendLine("• 管制時段（${prefs.formatQuietWindowRange()} 需同意）：${if (prefs.morningGuardEnabled) "開啟" else "關閉"}")
             appendLine("• Shorts 規則：${prefs.shortsMode.label}")
             append("• 家長 PIN 碼：${if (prefs.isDefaultPin()) "⚠️ 尚未修改預設值" else "已設定（••••）"}")
         }
@@ -325,6 +331,22 @@ class MainActivity : Activity() {
                 }
             }
             .setNegativeButton("取消", null)
+            .show()
+    }
+
+    private fun showPairingCodeDialog() {
+        val code = prefs.generateExpiringPairingCode()
+        refreshDashboard()
+        AlertDialog.Builder(this)
+            .setTitle("🔑 一次性 Telegram 配對碼")
+            .setMessage(
+                "配對碼：$code\n\n" +
+                    "請在 5 分鐘內於 Telegram 對 Bot（或家庭群組）傳送：\n" +
+                    "/bind $code\n\n" +
+                    "• 綁定成功後將立即作廢\n" +
+                    "• 超過 5 分鐘將自動失效"
+            )
+            .setPositiveButton("知道了（關閉隱藏）") { _, _ -> refreshDashboard() }
             .show()
     }
 

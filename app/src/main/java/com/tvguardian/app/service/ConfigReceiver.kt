@@ -27,6 +27,9 @@ class ConfigReceiver : BroadcastReceiver() {
         intent.getStringExtra("chat_id")?.let {
             if (it.isNotBlank()) prefs.addAllowedChatId(it)
         }
+        intent.getStringExtra("admin_user_id")?.let {
+            if (it.isNotBlank()) prefs.addAllowedUserId(it)
+        }
         intent.getStringExtra("parent_pin")?.let {
             if (it.isNotBlank()) prefs.parentPin = it
         }

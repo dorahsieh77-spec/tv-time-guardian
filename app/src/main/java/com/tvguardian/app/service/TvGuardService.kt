@@ -748,16 +748,13 @@ class TvGuardService : Service() {
     }
 
     private fun handleParentPinUnlocked() {
-        // Keep manualFullLock / manualYoutubeLock intact so lock automatically resumes after 30 min!
+        // Strictly a 30-min temporary bypass: keep manualFullLock, manualYoutubeLock, and quiet-hours state intact!
         prefs.tempParentUnlockUntilMs = System.currentTimeMillis() + 30 * 60_000L
-        if (prefs.isInMorningRestrictedWindow()) {
-            prefs.approveMorningToday()
-        }
         restoreAudioIfNeeded()
         overlays.hideLockOverlay()
         LockScreenActivity.finishIfActive()
         overlays.showWarningBanner("🔑 家長已透過 PIN 碼暫時解鎖 30 分鐘（時間到自動恢復原鎖定規則）")
-        botController.notifyParents("🔑 已在電視端輸入家長 PIN 碼，暫時解鎖 30 分鐘（30 分鐘後將自動恢復原本的鎖定狀態）。")
+        botController.notifyParents("🔑 已在電視端輸入家長 PIN 碼，暫時解鎖 30 分鐘（30 分鐘後將自動恢復原本的鎖定或管制時段）。")
     }
 
     private fun handleQuizChallengePassed() {
@@ -838,8 +835,9 @@ class TvGuardService : Service() {
             return true
         }
 
-        // Signal 3: Duration between 5s and 62s with real non-ad title while playing on YouTube TV
-        if (media.isPlaying &&
+        // Signal 3 (Strict mode only): Duration between 5s and 62s with real non-ad title while playing on YouTube TV
+        if (prefs.shortsStrictDuration &&
+            media.isPlaying &&
             media.title.isNotBlank() &&
             media.durationMs in 5_000L..62_000L
         ) {

@@ -10,6 +10,7 @@ import com.tvguardian.app.model.TimerScope
 import com.tvguardian.app.model.WatchEntry
 import org.json.JSONArray
 import org.json.JSONObject
+import java.security.SecureRandom
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -24,8 +25,17 @@ class GuardPrefs(context: Context) {
     companion object {
         private const val KEY_BOT_TOKEN = "bot_token"
         private const val KEY_ALLOWED_CHAT_IDS = "allowed_chat_ids"
+        private const val KEY_ALLOWED_USER_IDS = "allowed_user_ids"
+        private const val KEY_PAIRING_CODE = "pairing_code"
         private const val KEY_LAST_UPDATE_ID = "last_update_id"
         private const val KEY_PARENT_PIN = "parent_pin"
+
+        private const val KEY_PIN_FAIL_COUNT = "pin_fail_count"
+        private const val KEY_PIN_LOCKOUT_UNTIL = "pin_lockout_until"
+        private const val KEY_BIND_FAIL_COUNT = "bind_fail_count"
+        private const val KEY_BIND_LOCKOUT_UNTIL = "bind_lockout_until"
+        private const val MAX_CONSECUTIVE_FAILS = 5
+        private const val LOCKOUT_DURATION_MS = 5 * 60_000L
 
         private const val KEY_TIMER_SCOPE = "timer_scope"
         private const val KEY_SHORTS_MODE = "shorts_mode"
@@ -127,9 +137,121 @@ class GuardPrefs(context: Context) {
         }
     }
 
+    fun getAllowedUserIds(): Set<String> {
+        synchronized(lock) {
+            migrateLegacyPrivateChatsToUsersLocked()
+            return (prefs.getStringSet(KEY_ALLOWED_USER_IDS, emptySet()) ?: emptySet()).toSet()
+        }
+    }
+
+    fun addAllowedUserId(userId: String) {
+        synchronized(lock) {
+            val clean = userId.trim()
+            if (clean.isEmpty() || clean == "0") return
+            val updated = (prefs.getStringSet(KEY_ALLOWED_USER_IDS, emptySet()) ?: emptySet()).toMutableSet()
+            updated.add(clean)
+            prefs.edit().putStringSet(KEY_ALLOWED_USER_IDS, updated).apply()
+        }
+    }
+
+    private fun migrateLegacyPrivateChatsToUsersLocked() {
+        val users = prefs.getStringSet(KEY_ALLOWED_USER_IDS, emptySet()) ?: emptySet()
+        if (users.isNotEmpty()) return
+        val chats = prefs.getStringSet(KEY_ALLOWED_CHAT_IDS, emptySet()) ?: emptySet()
+        // In Telegram, positive chat IDs are 1-on-1 private chats where chat.id == user.id
+        val migrated = chats.filter { (it.toLongOrNull() ?: 0L) > 0L }.toSet()
+        if (migrated.isNotEmpty()) {
+            prefs.edit().putStringSet(KEY_ALLOWED_USER_IDS, migrated).apply()
+        }
+    }
+
+    fun isAuthorizedActor(chatId: String, userId: String): Boolean {
+        if (chatId.isBlank() || userId.isBlank()) return false
+        return getAllowedChatIds().contains(chatId) && getAllowedUserIds().contains(userId)
+    }
+
+    fun getOrCreatePairingCode(): String {
+        synchronized(lock) {
+            val existing = prefs.getString(KEY_PAIRING_CODE, "") ?: ""
+            if (existing.length == 6 && existing.all { it.isDigit() }) {
+                return existing
+            }
+            return rotatePairingCode()
+        }
+    }
+
+    fun rotatePairingCode(): String {
+        synchronized(lock) {
+            val code = (100000 + SecureRandom().nextInt(900000)).toString()
+            prefs.edit().putString(KEY_PAIRING_CODE, code).apply()
+            return code
+        }
+    }
+
+    fun getTvPinLockoutRemainingSec(): Int {
+        val until = prefs.getLong(KEY_PIN_LOCKOUT_UNTIL, 0L)
+        val diff = until - System.currentTimeMillis()
+        return if (diff > 0) ((diff + 999L) / 1000L).toInt() else 0
+    }
+
+    fun recordTvPinFailure(): Pair<Int, Boolean> {
+        synchronized(lock) {
+            val fails = prefs.getInt(KEY_PIN_FAIL_COUNT, 0) + 1
+            return if (fails >= MAX_CONSECUTIVE_FAILS) {
+                prefs.edit()
+                    .putInt(KEY_PIN_FAIL_COUNT, 0)
+                    .putLong(KEY_PIN_LOCKOUT_UNTIL, System.currentTimeMillis() + LOCKOUT_DURATION_MS)
+                    .apply()
+                fails to true
+            } else {
+                prefs.edit().putInt(KEY_PIN_FAIL_COUNT, fails).apply()
+                fails to false
+            }
+        }
+    }
+
+    fun resetTvPinFailures() {
+        prefs.edit()
+            .putInt(KEY_PIN_FAIL_COUNT, 0)
+            .putLong(KEY_PIN_LOCKOUT_UNTIL, 0L)
+            .apply()
+    }
+
+    fun getBindLockoutRemainingSec(): Int {
+        val until = prefs.getLong(KEY_BIND_LOCKOUT_UNTIL, 0L)
+        val diff = until - System.currentTimeMillis()
+        return if (diff > 0) ((diff + 999L) / 1000L).toInt() else 0
+    }
+
+    fun recordBindFailure(): Pair<Int, Boolean> {
+        synchronized(lock) {
+            val fails = prefs.getInt(KEY_BIND_FAIL_COUNT, 0) + 1
+            return if (fails >= MAX_CONSECUTIVE_FAILS) {
+                prefs.edit()
+                    .putInt(KEY_BIND_FAIL_COUNT, 0)
+                    .putLong(KEY_BIND_LOCKOUT_UNTIL, System.currentTimeMillis() + LOCKOUT_DURATION_MS)
+                    .apply()
+                fails to true
+            } else {
+                prefs.edit().putInt(KEY_BIND_FAIL_COUNT, fails).apply()
+                fails to false
+            }
+        }
+    }
+
+    fun resetBindFailures() {
+        prefs.edit()
+            .putInt(KEY_BIND_FAIL_COUNT, 0)
+            .putLong(KEY_BIND_LOCKOUT_UNTIL, 0L)
+            .apply()
+    }
+
     fun clearAllowedChatIds() {
         synchronized(lock) {
-            prefs.edit().putStringSet(KEY_ALLOWED_CHAT_IDS, emptySet()).apply()
+            prefs.edit()
+                .putStringSet(KEY_ALLOWED_CHAT_IDS, emptySet())
+                .putStringSet(KEY_ALLOWED_USER_IDS, emptySet())
+                .apply()
         }
     }
 

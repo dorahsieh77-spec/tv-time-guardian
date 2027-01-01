@@ -1017,14 +1017,57 @@ class TvOverlays(
         holder.removeAllViews()
         holder.visibility = View.VISIBLE
 
-        val digits = intArrayOf(0, 0, 0, 0)
-        val digitViews = arrayOfNulls<TextView>(4)
+        val entered = StringBuilder()
+        val dotViews = arrayOfNulls<TextView>(4)
         var statusTv: TextView? = null
+        var virtualPadContainer: LinearLayout? = null
+
+        fun refreshDots() {
+            for (i in 0 until 4) {
+                val filled = i < entered.length
+                val v = dotViews[i] ?: continue
+                v.text = if (filled) "●" else "○"
+                v.setTextColor(if (filled) Color.parseColor("#FEF08A") else Color.parseColor("#64748B"))
+                v.background = pinBoxBackground(i == entered.length)
+            }
+        }
+
+        fun appendDigit(d: Int) {
+            if (entered.length >= 4) return
+            entered.append(d)
+            statusTv?.text = ""
+            refreshDots()
+            if (entered.length == 4) {
+                val code = entered.toString()
+                if (code == prefs.parentPin) {
+                    playTone(ToneGenerator.TONE_PROP_ACK, 180)
+                    onClose()
+                    onParentPinUnlocked()
+                } else {
+                    playTone(ToneGenerator.TONE_PROP_NACK, 300)
+                    statusTv?.text = "❌ PIN 碼錯誤，請重新輸入"
+                    mainHandler.postDelayed({
+                        entered.clear()
+                        refreshDots()
+                    }, 450L)
+                }
+            }
+        }
+
+        fun backspaceDigit() {
+            if (entered.isNotEmpty()) {
+                entered.deleteCharAt(entered.length - 1)
+                statusTv?.text = ""
+                refreshDots()
+            } else {
+                onClose()
+            }
+        }
 
         val card = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
-            setPadding(dp(40), dp(32), dp(40), dp(32))
+            setPadding(dp(40), dp(30), dp(40), dp(28))
             background = GradientDrawable().apply {
                 setColor(Color.parseColor("#0F234B"))
                 cornerRadius = dp(20).toFloat()
@@ -1040,97 +1083,175 @@ class TvOverlays(
         })
 
         card.addView(TextView(context).apply {
-            text = "方向鍵「上 / 下」調整數字，「左 / 右」切換欄位"
+            text = "請直接按遙控器數字鍵 0～9（螢幕隱藏為 ●，輸滿 4 碼自動解鎖）"
             setTextColor(Color.parseColor("#93C5FD"))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+            gravity = Gravity.CENTER
             setPadding(0, dp(8), 0, dp(22))
         })
 
-        val digitsRow = LinearLayout(context).apply {
+        // Invisible focusable key catcher so numeric keys 0-9 work immediately without revealing any digit
+        val keyCatcher = TextView(context).apply {
+            text = "🔒 隱密數字鍵輸入就緒（按遙控器 0～9）"
+            setTextColor(Color.parseColor("#CBD5E1"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            gravity = Gravity.CENTER
+            setPadding(dp(18), dp(8), dp(18), dp(8))
+            isFocusable = true
+            isFocusableInTouchMode = true
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#1E3A8A"))
+                cornerRadius = dp(12).toFloat()
+                setStroke(dp(2), Color.parseColor("#FDE047"))
+            }
+            setOnFocusChangeListener { v, hasFocus ->
+                v.background = GradientDrawable().apply {
+                    setColor(if (hasFocus) Color.parseColor("#1E3A8A") else Color.parseColor("#1E293B"))
+                    cornerRadius = dp(12).toFloat()
+                    setStroke(dp(2), if (hasFocus) Color.parseColor("#FDE047") else Color.parseColor("#475569"))
+                }
+            }
+        }
+
+        fun handleNumericKey(keyCode: Int, event: KeyEvent): Boolean {
+            if (event.action != KeyEvent.ACTION_DOWN) return false
+            return when (keyCode) {
+                in KeyEvent.KEYCODE_0..KeyEvent.KEYCODE_9 -> {
+                    appendDigit(keyCode - KeyEvent.KEYCODE_0)
+                    true
+                }
+                in KeyEvent.KEYCODE_NUMPAD_0..KeyEvent.KEYCODE_NUMPAD_9 -> {
+                    appendDigit(keyCode - KeyEvent.KEYCODE_NUMPAD_0)
+                    true
+                }
+                KeyEvent.KEYCODE_DEL, KeyEvent.KEYCODE_CLEAR -> {
+                    backspaceDigit()
+                    true
+                }
+                KeyEvent.KEYCODE_BACK -> {
+                    onClose()
+                    true
+                }
+                else -> false
+            }
+        }
+
+        keyCatcher.setOnKeyListener { _, keyCode, event -> handleNumericKey(keyCode, event) }
+
+        val dotsRow = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
         }
 
         for (idx in 0 until 4) {
             val box = TextView(context).apply {
-                text = "0"
-                setTextColor(Color.WHITE)
+                text = "○"
+                setTextColor(Color.parseColor("#64748B"))
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 34f)
                 typeface = Typeface.DEFAULT_BOLD
                 gravity = Gravity.CENTER
-                isFocusable = true
-                isFocusableInTouchMode = true
-                background = pinBoxBackground(false)
-
-                setOnFocusChangeListener { v, hasFocus ->
-                    v.background = pinBoxBackground(hasFocus)
-                }
-
-                setOnKeyListener { _, keyCode, event ->
-                    if (event.action != KeyEvent.ACTION_DOWN) return@setOnKeyListener false
-                    when (keyCode) {
-                        KeyEvent.KEYCODE_DPAD_UP -> {
-                            digits[idx] = (digits[idx] + 1) % 10
-                            text = digits[idx].toString()
-                            true
-                        }
-                        KeyEvent.KEYCODE_DPAD_DOWN -> {
-                            digits[idx] = (digits[idx] + 9) % 10
-                            text = digits[idx].toString()
-                            true
-                        }
-                        in KeyEvent.KEYCODE_0..KeyEvent.KEYCODE_9 -> {
-                            digits[idx] = keyCode - KeyEvent.KEYCODE_0
-                            text = digits[idx].toString()
-                            if (idx < 3) digitViews[idx + 1]?.requestFocus()
-                            true
-                        }
-                        else -> false
-                    }
-                }
+                isFocusable = false
+                background = pinBoxBackground(idx == 0)
             }
-            digitViews[idx] = box
-            digitsRow.addView(
+            dotViews[idx] = box
+            dotsRow.addView(
                 box,
-                LinearLayout.LayoutParams(dp(68), dp(78)).apply {
+                LinearLayout.LayoutParams(dp(68), dp(74)).apply {
                     marginStart = dp(8)
                     marginEnd = dp(8)
                 }
             )
         }
-        card.addView(digitsRow)
+        card.addView(dotsRow)
+
+        card.addView(
+            keyCatcher,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(16) }
+        )
 
         val errTv = TextView(context).apply {
             text = ""
             setTextColor(Color.parseColor("#FCA5A5"))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
-            setPadding(0, dp(14), 0, dp(14))
+            setPadding(0, dp(10), 0, dp(10))
         }
         statusTv = errTv
         card.addView(errTv)
+
+        // Optional compact on-screen keypad (hidden by default; only for remotes without physical 0-9 keys)
+        val padBox = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            visibility = View.GONE
+            setPadding(0, 0, 0, dp(12))
+        }
+        virtualPadContainer = padBox
+        val padRows = listOf(
+            listOf(1, 2, 3, 4, 5),
+            listOf(6, 7, 8, 9, 0)
+        )
+        var firstPadBtn: View? = null
+        for (nums in padRows) {
+            val row = LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER
+            }
+            for (n in nums) {
+                val b = createSmallOutlineButton(n.toString()).apply {
+                    setOnClickListener { appendDigit(n) }
+                    setOnKeyListener { _, keyCode, event -> handleNumericKey(keyCode, event) }
+                }
+                if (firstPadBtn == null) firstPadBtn = b
+                row.addView(
+                    b,
+                    LinearLayout.LayoutParams(dp(58), dp(46)).apply {
+                        marginStart = dp(4)
+                        marginEnd = dp(4)
+                        bottomMargin = dp(8)
+                    }
+                )
+            }
+            padBox.addView(row)
+        }
+        card.addView(padBox)
 
         val btnRow = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
         }
 
-        val confirmBtn = createTvActionButton("✓ 確認解鎖").apply {
+        val clearBtn = createSmallOutlineButton("⌫ 清除").apply {
             setOnClickListener {
-                val entered = digits.joinToString("")
-                if (entered == prefs.parentPin) {
-                    onClose()
-                    onParentPinUnlocked()
+                entered.clear()
+                statusTv?.text = ""
+                refreshDots()
+                keyCatcher.requestFocus()
+            }
+            setOnKeyListener { _, keyCode, event -> handleNumericKey(keyCode, event) }
+        }
+        val togglePadBtn = createSmallOutlineButton("⌨️ 無數字鍵盤").apply {
+            setOnClickListener {
+                val showing = virtualPadContainer?.visibility == View.VISIBLE
+                virtualPadContainer?.visibility = if (showing) View.GONE else View.VISIBLE
+                if (!showing) {
+                    firstPadBtn?.requestFocus()
                 } else {
-                    statusTv?.text = "❌ PIN 碼錯誤，請再試一次"
+                    keyCatcher.requestFocus()
                 }
             }
+            setOnKeyListener { _, keyCode, event -> handleNumericKey(keyCode, event) }
         }
         val cancelBtn = createSmallOutlineButton("取消").apply {
             setOnClickListener { onClose() }
+            setOnKeyListener { _, keyCode, event -> handleNumericKey(keyCode, event) }
         }
 
-        btnRow.addView(confirmBtn, LinearLayout.LayoutParams(dp(180), dp(50)).apply { marginEnd = dp(16) })
-        btnRow.addView(cancelBtn, LinearLayout.LayoutParams(dp(120), dp(50)))
+        btnRow.addView(clearBtn, LinearLayout.LayoutParams(dp(116), dp(46)).apply { marginEnd = dp(10) })
+        btnRow.addView(togglePadBtn, LinearLayout.LayoutParams(dp(156), dp(46)).apply { marginEnd = dp(10) })
+        btnRow.addView(cancelBtn, LinearLayout.LayoutParams(dp(100), dp(46)))
         card.addView(btnRow)
 
         holder.addView(
@@ -1142,7 +1263,8 @@ class TvOverlays(
             )
         )
 
-        mainHandler.postDelayed({ digitViews[0]?.requestFocus() }, 80L)
+        holder.post { keyCatcher.requestFocus() }
+        mainHandler.postDelayed({ keyCatcher.requestFocus() }, 100L)
     }
 
     private fun pinBoxBackground(focused: Boolean): GradientDrawable {

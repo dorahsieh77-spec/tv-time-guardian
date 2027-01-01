@@ -225,9 +225,12 @@ class TelegramBotController(
     private fun handleMessage(api: TelegramApiClient, message: JSONObject) {
         val chat = message.optJSONObject("chat") ?: return
         val from = message.optJSONObject("from") ?: return
-        val chatId = chat.optLong("id", 0L).toString()
         val userId = from.optLong("id", 0L).toString()
         val userName = from.optString("first_name", "").ifBlank { from.optString("username", "家長") }
+        val chatId = chat.optLong("id", 0L).toString()
+        val chatTitle = chat.optString("title", "").ifBlank {
+            if (chat.optString("type", "") == "private") "私訊 ($userName)" else "群組 ($chatId)"
+        }
         val text = message.optString("text", "").trim()
         val document = message.optJSONObject("document")
         if (chatId == "0" || userId == "0" || (text.isEmpty() && document == null)) return
@@ -247,6 +250,8 @@ class TelegramBotController(
                 prefs.resetBindFailures()
                 prefs.addAllowedChatId(chatId)
                 prefs.addAllowedUserId(userId)
+                prefs.setUserLabel(userId, userName)
+                prefs.setChatLabel(chatId, chatTitle)
                 api.sendMessage(
                     chatId,
                     "✅ 綁定成功！已授權家長帳號「$userName」與此聊天室控制電視（一次性配對碼已立即作廢）。\n" +
@@ -283,7 +288,10 @@ class TelegramBotController(
             return
         }
 
-        // Authorized parent in authorized chat!
+        // Authorized parent in authorized chat! Keep display labels fresh for parent management UI
+        prefs.setUserLabel(userId, userName)
+        prefs.setChatLabel(chatId, chatTitle)
+
         // Allow an authorized parent to whitelist another parent in a family group by replying with /addparent
         if (cmd == "/addparent") {
             val replyFrom = message.optJSONObject("reply_to_message")?.optJSONObject("from")
@@ -291,6 +299,7 @@ class TelegramBotController(
             val targetName = replyFrom?.optString("first_name", "")?.ifBlank { replyFrom.optString("username", "家長") } ?: ""
             if (targetId != "0" && !replyFrom!!.optBoolean("is_bot", false)) {
                 prefs.addAllowedUserId(targetId)
+                prefs.setUserLabel(targetId, targetName)
                 api.sendMessage(chatId, "✅ 已將「$targetName」加入家長操作白名單！現在他也可以在此群組操作電視管家了。")
             } else {
                 api.sendMessage(chatId, "💡 請「回覆」另一位家長在群組發出的訊息，並輸入 `/addparent` 即可將對方加入白名單。")
@@ -379,15 +388,23 @@ class TelegramBotController(
     private fun handleCallback(api: TelegramApiClient, callback: JSONObject) {
         val cbId = callback.optString("id", "")
         val data = callback.optString("data", "")
-        val userId = callback.optJSONObject("from")?.optLong("id", 0L)?.toString() ?: "0"
+        val fromObj = callback.optJSONObject("from")
+        val userId = fromObj?.optLong("id", 0L)?.toString() ?: "0"
+        val userName = fromObj?.optString("first_name", "")?.ifBlank { fromObj.optString("username", "家長") } ?: "家長"
         val msg = callback.optJSONObject("message") ?: return
-        val chatId = msg.optJSONObject("chat")?.optLong("id", 0L)?.toString() ?: return
+        val chatObj = msg.optJSONObject("chat")
+        val chatId = chatObj?.optLong("id", 0L)?.toString() ?: return
+        val chatTitle = chatObj?.optString("title", "")?.ifBlank {
+            if (chatObj.optString("type", "") == "private") "私訊 ($userName)" else "群組 ($chatId)"
+        } ?: "聊天室"
         val messageId = msg.optLong("message_id", 0L)
 
         if (!prefs.isAuthorizedActor(chatId, userId)) {
             api.answerCallbackQuery(cbId, "🔒 僅限已授權的家長帳號操作喔！")
             return
         }
+        prefs.setUserLabel(userId, userName)
+        prefs.setChatLabel(chatId, chatTitle)
 
         prefs.waitingCustomMessageChatId = ""
         prefs.waitingQuizImportChatId = ""
@@ -595,6 +612,39 @@ class TelegramBotController(
                 api.answerCallbackQuery(cbId, "Shorts：${prefs.shortsMode.label}")
                 api.editMessageText(chatId, messageId, buildSettingsText(), buildSettingsKeyboard())
             }
+            data == "cfg:shorts:strict_toggle" -> {
+                prefs.shortsStrictDuration = !prefs.shortsStrictDuration
+                val label = if (prefs.shortsStrictDuration) "嚴格（含片長輔助）" else "精準（僅介面與標籤）"
+                api.answerCallbackQuery(cbId, "Shorts 判定：$label")
+                api.editMessageText(chatId, messageId, buildSettingsText(), buildSettingsKeyboard())
+            }
+            data == "menu:parents" -> {
+                api.answerCallbackQuery(cbId)
+                api.editMessageText(chatId, messageId, buildParentsText(), buildParentsKeyboard(userId, chatId))
+                    ?: api.sendMessage(chatId, buildParentsText(), buildParentsKeyboard(userId, chatId))
+            }
+            data.startsWith("parent:rm_user:") -> {
+                val targetUid = data.removePrefix("parent:rm_user:")
+                if (targetUid == userId) {
+                    api.answerCallbackQuery(cbId, "不能移除目前正在操作的自己喔！")
+                } else if (prefs.removeAllowedUserId(targetUid)) {
+                    api.answerCallbackQuery(cbId, "已移除該家長權限")
+                    api.editMessageText(chatId, messageId, buildParentsText(), buildParentsKeyboard(userId, chatId))
+                } else {
+                    api.answerCallbackQuery(cbId, "至少需保留 1 位已授權家長")
+                }
+            }
+            data.startsWith("parent:rm_chat:") -> {
+                val targetCid = data.removePrefix("parent:rm_chat:")
+                if (targetCid == chatId) {
+                    api.answerCallbackQuery(cbId, "請改從其他已綁定聊天室解除這個聊天室")
+                } else if (prefs.removeAllowedChatId(targetCid)) {
+                    api.answerCallbackQuery(cbId, "已解除該聊天室綁定")
+                    api.editMessageText(chatId, messageId, buildParentsText(), buildParentsKeyboard(userId, chatId))
+                } else {
+                    api.answerCallbackQuery(cbId, "至少需保留 1 個已綁定聊天室")
+                }
+            }
             data == "cfg:settings_lock" -> {
                 prefs.protectSettingsWhileLocked = !prefs.protectSettingsWhileLocked
                 api.answerCallbackQuery(cbId, if (prefs.protectSettingsWhileLocked) "已開啟防進設定" else "已關閉防進設定")
@@ -766,7 +816,7 @@ class TelegramBotController(
             appendLine("• 計時範圍：${prefs.timerScope.label}")
             appendLine("• 平日上限：${prefs.weekdayLimitMinutes} 分鐘")
             appendLine("• 假日上限：${prefs.weekendLimitMinutes} 分鐘")
-            appendLine("• Shorts 規則：${prefs.shortsMode.label}")
+            appendLine("• Shorts 規則：${prefs.shortsMode.label}（${if (prefs.shortsStrictDuration) "嚴格：含片長輔助" else "精準：僅介面與標籤"}）")
             appendLine("• 管制時段（${prefs.formatQuietWindowRange()} 需同意）：${if (prefs.morningGuardEnabled) "開啟" else "關閉"}")
             appendLine("• 鎖定時防進系統設定：${if (prefs.protectSettingsWhileLocked) "開啟" else "關閉"}")
             appendLine("• 已授權家長帳號：${prefs.getAllowedUserIds().size} 位（聊天室 ${prefs.getAllowedChatIds().size} 個）")
@@ -966,7 +1016,14 @@ class TelegramBotController(
                 btn("假日 +15分", "cfg:we:+15")
             ),
             listOf(
-                btn("Shorts：${prefs.shortsMode.label}（切換）", "cfg:shorts:cycle")
+                btn("Shorts：${prefs.shortsMode.label}（切換）", "cfg:shorts:cycle"),
+                btn(
+                    "🎯 判定：${if (prefs.shortsStrictDuration) "嚴格" else "精準"}",
+                    "cfg:shorts:strict_toggle"
+                )
+            ),
+            listOf(
+                btn("👥 家長權限管理（檢視／移除）", "menu:parents")
             ),
             listOf(
                 btn(
@@ -991,6 +1048,49 @@ class TelegramBotController(
                 btn("↩️ 回主選單", "menu:main")
             )
         )
+    }
+
+    private fun buildParentsText(): String {
+        val users = prefs.getAllowedUserIds().sorted()
+        val chats = prefs.getAllowedChatIds().sorted()
+        return buildString {
+            appendLine("👥 家長權限管理")
+            appendLine()
+            appendLine("【已授權家長帳號（${users.size} 位）】")
+            users.forEach { uid ->
+                appendLine("• 👤 ${prefs.getUserLabel(uid)}（ID: $uid）")
+            }
+            appendLine()
+            appendLine("【已綁定聊天室／群組（${chats.size} 個）】")
+            chats.forEach { cid ->
+                appendLine("• 💬 ${prefs.getChatLabel(cid)}（ID: $cid）")
+            }
+            appendLine()
+            append("💡 新增家長：在群組回覆對方訊息傳送 /addparent，或於電視輸入 PIN 碼取得 5 分鐘一次性配對碼後傳送 /bind。")
+        }
+    }
+
+    private fun buildParentsKeyboard(currentUserId: String, currentChatId: String): JSONObject {
+        val rows = mutableListOf<List<JSONObject>>()
+        val users = prefs.getAllowedUserIds().sorted()
+        if (users.size > 1) {
+            users.filter { it != currentUserId }.forEach { uid ->
+                rows.add(listOf(btn("❌ 移除家長：${prefs.getUserLabel(uid)}", "parent:rm_user:$uid")))
+            }
+        }
+        val chats = prefs.getAllowedChatIds().sorted()
+        if (chats.size > 1) {
+            chats.filter { it != currentChatId }.forEach { cid ->
+                rows.add(listOf(btn("🔌 解除綁定：${prefs.getChatLabel(cid)}", "parent:rm_chat:$cid")))
+            }
+        }
+        rows.add(
+            listOf(
+                btn("↩️ 回規則設定", "menu:settings"),
+                btn("🏠 回主選單", "menu:main")
+            )
+        )
+        return inlineKeyboard(*rows.toTypedArray())
     }
 
     private fun btn(text: String, callbackData: String): JSONObject =

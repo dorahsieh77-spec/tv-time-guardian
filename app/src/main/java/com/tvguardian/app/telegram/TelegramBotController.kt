@@ -748,7 +748,7 @@ class TelegramBotController(
             appendLine("• 早晨管制（${prefs.morningStartHour}:00～${prefs.morningEndHour}:00 需同意）：${if (prefs.morningGuardEnabled) "開啟" else "關閉"}")
             appendLine("• 鎖定時防進系統設定：${if (prefs.protectSettingsWhileLocked) "開啟" else "關閉"}")
             appendLine("• 已授權家長帳號：${prefs.getAllowedUserIds().size} 位（聊天室 ${prefs.getAllowedChatIds().size} 個）")
-            append("• 電視端家長 PIN 碼：${if (prefs.parentPin == "0000") "⚠️ 尚未修改預設值（請儘速更改）" else "已設定（••••）"}")
+            append("• 電視端家長 PIN 碼：${if (prefs.isDefaultPin()) "⚠️ 尚未修改預設值（請儘速更改）" else "已設定（••••）"}")
         }
     }
 

@@ -261,7 +261,7 @@ class MainActivity : Activity() {
             appendLine("• 平日／假日上限：${prefs.weekdayLimitMinutes} 分 ／ ${prefs.weekendLimitMinutes} 分")
             appendLine("• 早晨管制（${prefs.morningStartHour}:00～${prefs.morningEndHour}:00 需同意）：${if (prefs.morningGuardEnabled) "開啟" else "關閉"}")
             appendLine("• Shorts 規則：${prefs.shortsMode.label}")
-            append("• 家長 PIN 碼：${if (prefs.parentPin == "0000") "⚠️ 尚未修改預設值" else "已設定（••••）"}")
+            append("• 家長 PIN 碼：${if (prefs.isDefaultPin()) "⚠️ 尚未修改預設值" else "已設定（••••）"}")
         }
     }
 
@@ -291,7 +291,7 @@ class MainActivity : Activity() {
     }
 
     private fun promptPinThen(onSuccess: () -> Unit) {
-        if (prefs.botToken.isBlank() && prefs.parentPin == "0000") {
+        if (prefs.botToken.isBlank() && prefs.isDefaultPin()) {
             onSuccess()
             return
         }
@@ -312,7 +312,7 @@ class MainActivity : Activity() {
             .setTitle("🔑 請輸入家長 PIN 碼")
             .setView(input)
             .setPositiveButton("確認") { _, _ ->
-                if (input.text.toString().trim() == prefs.parentPin) {
+                if (prefs.verifyParentPin(input.text.toString())) {
                     prefs.resetTvPinFailures()
                     onSuccess()
                 } else {

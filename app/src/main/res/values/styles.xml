@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="AppTheme" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">#091326</item>
+        <item name="android:colorPrimary">#2563EB</item>
+        <item name="android:colorAccent">#FBBF24</item>
+    </style>
+
+    <style name="LockScreenTheme" parent="android:Theme.Material.NoActionBar.Fullscreen">
+        <item name="android:windowBackground">#07122B</item>
+        <item name="android:windowDisablePreview">true</item>
+    </style>
+</resources>

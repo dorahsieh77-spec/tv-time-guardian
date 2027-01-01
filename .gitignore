@@ -1,0 +1,16 @@
+# Gradle & Android build artifacts
+.gradle/
+build/
+app/build/
+local.properties
+*.iml
+.idea/
+.DS_Store
+
+# Personal / private files (never commit!)
+*.local.sh
+*.local.txt
+quiz_social_grade4.txt
+.env
+*.keystore
+*.jks

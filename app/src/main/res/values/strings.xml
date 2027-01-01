@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">電視時間管家</string>
+    <string name="accessibility_service_label">電視時間管家（畫面與鎖定守護）</string>
+    <string name="accessibility_service_description">偵測電視正在播放的 App、HDMI 訊號源與 YouTube Shorts，並在時間到或作業模式時守護鎖定畫面。</string>
+    <string name="notification_listener_label">電視時間管家（影片資訊讀取）</string>
+</resources>

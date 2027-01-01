@@ -93,30 +93,30 @@ sleep 2
 
 echo "5) 寫入規則設定（平日 ${WEEKDAY_MIN} 分／假日 ${WEEKEND_MIN} 分／PIN ${PARENT_PIN}）..."
 if [[ -n "$BOT_TOKEN" ]]; then
-  "$ADB" -s "$TV_ADDR" shell am broadcast \
+  "$ADB" -s "$TV_ADDR" shell "am broadcast \
     -a com.tvguardian.app.ACTION_CONFIGURE \
-    -n "$PKG/.service.ConfigReceiver" \
-    --es bot_token "$BOT_TOKEN" \
-    --es parent_pin "$PARENT_PIN" \
-    --ei weekday_min "$WEEKDAY_MIN" \
-    --ei weekend_min "$WEEKEND_MIN" \
-    --es hdmi1_name "$HDMI1_NAME" \
-    --es hdmi2_name "$HDMI2_NAME" \
-    --es hdmi3_name "$HDMI3_NAME" \
-    --es timer_scope "full_tv" \
-    --es shorts_mode "block" \
-    --es test_message "電視時間管家已連線就緒！"
+    -n '$PKG/.service.ConfigReceiver' \
+    --es bot_token '$BOT_TOKEN' \
+    --es parent_pin '$PARENT_PIN' \
+    --ei weekday_min '$WEEKDAY_MIN' \
+    --ei weekend_min '$WEEKEND_MIN' \
+    --es hdmi1_name '$HDMI1_NAME' \
+    --es hdmi2_name '$HDMI2_NAME' \
+    --es hdmi3_name '$HDMI3_NAME' \
+    --es timer_scope 'full_tv' \
+    --es shorts_mode 'block' \
+    --es test_message '電視時間管家已連線就緒！'"
 else
-  "$ADB" -s "$TV_ADDR" shell am broadcast \
+  "$ADB" -s "$TV_ADDR" shell "am broadcast \
     -a com.tvguardian.app.ACTION_CONFIGURE \
-    -n "$PKG/.service.ConfigReceiver" \
-    --es parent_pin "$PARENT_PIN" \
-    --ei weekday_min "$WEEKDAY_MIN" \
-    --ei weekend_min "$WEEKEND_MIN" \
-    --es hdmi1_name "$HDMI1_NAME" \
-    --es hdmi2_name "$HDMI2_NAME" \
-    --es hdmi3_name "$HDMI3_NAME" \
-    --es test_message "電視時間管家安裝成功！"
+    -n '$PKG/.service.ConfigReceiver' \
+    --es parent_pin '$PARENT_PIN' \
+    --ei weekday_min '$WEEKDAY_MIN' \
+    --ei weekend_min '$WEEKEND_MIN' \
+    --es hdmi1_name '$HDMI1_NAME' \
+    --es hdmi2_name '$HDMI2_NAME' \
+    --es hdmi3_name '$HDMI3_NAME' \
+    --es test_message '電視時間管家安裝成功！'"
 fi
 
 echo ""

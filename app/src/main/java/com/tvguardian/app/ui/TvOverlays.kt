@@ -1067,7 +1067,7 @@ class TvOverlays(
         val card = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
-            setPadding(dp(40), dp(30), dp(40), dp(28))
+            setPadding(dp(32), dp(26), dp(32), dp(26))
             background = GradientDrawable().apply {
                 setColor(Color.parseColor("#0F234B"))
                 cornerRadius = dp(20).toFloat()
@@ -1083,11 +1083,12 @@ class TvOverlays(
         })
 
         card.addView(TextView(context).apply {
-            text = "請直接按遙控器數字鍵 0～9（螢幕隱藏為 ●，輸滿 4 碼自動解鎖）"
+            text = "請直接按遙控器數字鍵 0～9\n螢幕隱藏為 ●，輸滿 4 碼自動解鎖"
             setTextColor(Color.parseColor("#93C5FD"))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
             gravity = Gravity.CENTER
-            setPadding(0, dp(8), 0, dp(22))
+            setLineSpacing(dp(4).toFloat(), 1f)
+            setPadding(0, dp(8), 0, dp(20))
         })
 
         // Invisible focusable key catcher so numeric keys 0-9 work immediately without revealing any digit
@@ -1249,15 +1250,15 @@ class TvOverlays(
             setOnKeyListener { _, keyCode, event -> handleNumericKey(keyCode, event) }
         }
 
-        btnRow.addView(clearBtn, LinearLayout.LayoutParams(dp(116), dp(46)).apply { marginEnd = dp(10) })
-        btnRow.addView(togglePadBtn, LinearLayout.LayoutParams(dp(156), dp(46)).apply { marginEnd = dp(10) })
+        btnRow.addView(clearBtn, LinearLayout.LayoutParams(dp(118), dp(46)).apply { marginEnd = dp(12) })
+        btnRow.addView(togglePadBtn, LinearLayout.LayoutParams(dp(172), dp(46)).apply { marginEnd = dp(12) })
         btnRow.addView(cancelBtn, LinearLayout.LayoutParams(dp(100), dp(46)))
         card.addView(btnRow)
 
         holder.addView(
             card,
             FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.WRAP_CONTENT,
+                dp(540),
                 FrameLayout.LayoutParams.WRAP_CONTENT,
                 Gravity.CENTER
             )

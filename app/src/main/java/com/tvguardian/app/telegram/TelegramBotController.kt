@@ -118,12 +118,12 @@ class TelegramBotController(
         val usedMin = prefs.getActiveUsedMinutes()
         val limitMin = prefs.getEffectiveLimitMinutes()
         val text = buildString {
-            appendLine("🌅 小朋友在電視上請求「上午 ${prefs.morningStartHour}:00～${prefs.morningEndHour}:00 看電視同意」！")
+            appendLine("🌙 小朋友在電視上請求「管制時段（${prefs.formatQuietWindowRange()}）看電視同意」！")
             append("今天已看：$usedMin ／ $limitMin 分鐘")
         }
         val markup = inlineKeyboard(
             listOf(
-                btn("✅ 同意今早看電視", "morning:approve"),
+                btn("✅ 同意本時段看電視", "morning:approve"),
                 btn("🙅 先不要（婉拒）", "morning:deny")
             ),
             listOf(
@@ -243,16 +243,14 @@ class TelegramBotController(
                 return
             }
             val codeArg = text.split(Regex("\\s+")).getOrNull(1)?.trim() ?: ""
-            val expectedCode = prefs.getOrCreatePairingCode()
-            if (codeArg.isNotEmpty() && codeArg == expectedCode) {
+            if (codeArg.isNotEmpty() && prefs.verifyAndConsumePairingCode(codeArg)) {
                 prefs.resetBindFailures()
                 prefs.addAllowedChatId(chatId)
                 prefs.addAllowedUserId(userId)
-                prefs.rotatePairingCode()
                 api.sendMessage(
                     chatId,
-                    "✅ 綁定成功！已授權家長帳號「$userName」與此聊天室控制電視（一次性配對碼已作廢並自動換新）。\n" +
-                        "💡 如需再授權另一位家長，請查看電視畫面上的新配對碼，或在群組中由已授權家長回覆對方訊息傳送 /addparent。\n\n" +
+                    "✅ 綁定成功！已授權家長帳號「$userName」與此聊天室控制電視（一次性配對碼已立即作廢）。\n" +
+                        "💡 如需再授權另一位家長，請在群組中由已授權家長回覆對方訊息傳送 /addparent，或到電視通過 PIN 碼驗證產生新的一次性配對碼。\n\n" +
                         buildDashboardText(),
                     buildMainKeyboard()
                 )
@@ -265,7 +263,7 @@ class TelegramBotController(
                     val left = (5 - fails).coerceAtLeast(1)
                     api.sendMessage(
                         chatId,
-                        "❌ 一次性配對碼錯誤（還剩 $left 次機會）。\n請查看電視上「電視時間管家」畫面顯示的 6 位數配對碼，輸入：/bind <6位數配對碼>"
+                        "❌ 配對碼無效或已超過 5 分鐘有效期（還剩 $left 次機會）。\n請到電視「電視時間管家」點選「顯示一次性配對碼」取得新碼後輸入：/bind <6位數配對碼>"
                     )
                 }
             }
@@ -425,12 +423,12 @@ class TelegramBotController(
                 prefs.approveMorningToday()
                 prefs.manualFullLock = false
                 onStateChanged()
-                onShowBroadcastMessage("🌅 爸爸媽媽同意你看電視囉！\n記得準時休息喔")
-                api.answerCallbackQuery(cbId, "已同意今早看電視")
-                sendDashboardWithPrefix(api, chatId, "✅ 已同意今早看電視（今天 09:00 前不再攔截）")
+                onShowBroadcastMessage("🎉 爸爸媽媽同意你看電視囉！\n記得準時休息喔")
+                api.answerCallbackQuery(cbId, "已同意本時段看電視")
+                sendDashboardWithPrefix(api, chatId, "✅ 已同意本管制時段看電視")
             }
             data == "morning:deny" -> {
-                onShowBroadcastMessage("現在還太早囉，先去休息或準備出門吧！")
+                onShowBroadcastMessage("現在是休息管制時段喔，先去休息吧！")
                 api.answerCallbackQuery(cbId, "已婉拒")
                 api.sendMessage(chatId, "✅ 已在電視上回覆小朋友先不要看電視。")
             }
@@ -605,7 +603,31 @@ class TelegramBotController(
             data == "cfg:morning_toggle" -> {
                 prefs.morningGuardEnabled = !prefs.morningGuardEnabled
                 onStateChanged()
-                api.answerCallbackQuery(cbId, if (prefs.morningGuardEnabled) "已開啟早晨管制" else "已關閉早晨管制")
+                api.answerCallbackQuery(cbId, if (prefs.morningGuardEnabled) "已開啟時段管制" else "已關閉時段管制")
+                api.editMessageText(chatId, messageId, buildSettingsText(), buildSettingsKeyboard())
+            }
+            data == "cfg:quiet:start:-1" -> {
+                prefs.morningStartHour = prefs.morningStartHour - 1
+                onStateChanged()
+                api.answerCallbackQuery(cbId, "管制時段：${prefs.formatQuietWindowRange()}")
+                api.editMessageText(chatId, messageId, buildSettingsText(), buildSettingsKeyboard())
+            }
+            data == "cfg:quiet:start:+1" -> {
+                prefs.morningStartHour = prefs.morningStartHour + 1
+                onStateChanged()
+                api.answerCallbackQuery(cbId, "管制時段：${prefs.formatQuietWindowRange()}")
+                api.editMessageText(chatId, messageId, buildSettingsText(), buildSettingsKeyboard())
+            }
+            data == "cfg:quiet:end:-1" -> {
+                prefs.morningEndHour = prefs.morningEndHour - 1
+                onStateChanged()
+                api.answerCallbackQuery(cbId, "管制時段：${prefs.formatQuietWindowRange()}")
+                api.editMessageText(chatId, messageId, buildSettingsText(), buildSettingsKeyboard())
+            }
+            data == "cfg:quiet:end:+1" -> {
+                prefs.morningEndHour = prefs.morningEndHour + 1
+                onStateChanged()
+                api.answerCallbackQuery(cbId, "管制時段：${prefs.formatQuietWindowRange()}")
                 api.editMessageText(chatId, messageId, buildSettingsText(), buildSettingsKeyboard())
             }
             data == "cfg:reset_today" -> {
@@ -663,7 +685,7 @@ class TelegramBotController(
                         prefs.manualFullLock ->
                             appendLine("📵 整台電視鎖住中（作業模式，含 HDMI 與所有 App）")
                         prefs.isMorningLockActive() ->
-                            appendLine("🌅 早晨管制鎖住中（上午 ${prefs.morningStartHour}:00～${prefs.morningEndHour}:00 需家長同意）")
+                            appendLine("🌙 時段管制鎖住中（${prefs.formatQuietWindowRange()} 需家長同意）")
                         else ->
                             appendLine("🔒 整台電視鎖住中（今日時間已到）")
                     }
@@ -745,7 +767,7 @@ class TelegramBotController(
             appendLine("• 平日上限：${prefs.weekdayLimitMinutes} 分鐘")
             appendLine("• 假日上限：${prefs.weekendLimitMinutes} 分鐘")
             appendLine("• Shorts 規則：${prefs.shortsMode.label}")
-            appendLine("• 早晨管制（${prefs.morningStartHour}:00～${prefs.morningEndHour}:00 需同意）：${if (prefs.morningGuardEnabled) "開啟" else "關閉"}")
+            appendLine("• 管制時段（${prefs.formatQuietWindowRange()} 需同意）：${if (prefs.morningGuardEnabled) "開啟" else "關閉"}")
             appendLine("• 鎖定時防進系統設定：${if (prefs.protectSettingsWhileLocked) "開啟" else "關閉"}")
             appendLine("• 已授權家長帳號：${prefs.getAllowedUserIds().size} 位（聊天室 ${prefs.getAllowedChatIds().size} 個）")
             append("• 電視端家長 PIN 碼：${if (prefs.isDefaultPin()) "⚠️ 尚未修改預設值（請儘速更改）" else "已設定（••••）"}")
@@ -765,7 +787,7 @@ class TelegramBotController(
         }
         val rows = mutableListOf<List<JSONObject>>()
         if (prefs.isMorningLockActive()) {
-            rows.add(listOf(btn("🌅 同意今早看電視", "morning:approve")))
+            rows.add(listOf(btn("🌙 同意本時段看電視", "morning:approve")))
         }
         rows.add(
             listOf(
@@ -948,9 +970,15 @@ class TelegramBotController(
             ),
             listOf(
                 btn(
-                    "🌅 早晨 4~9 點管制：${if (prefs.morningGuardEnabled) "開" else "關"}",
+                    "🌙 時段管制（${prefs.formatQuietWindowRange()}）：${if (prefs.morningGuardEnabled) "開" else "關"}",
                     "cfg:morning_toggle"
                 )
+            ),
+            listOf(
+                btn("開始 -1時", "cfg:quiet:start:-1"),
+                btn("開始 +1時", "cfg:quiet:start:+1"),
+                btn("結束 -1時", "cfg:quiet:end:-1"),
+                btn("結束 +1時", "cfg:quiet:end:+1")
             ),
             listOf(
                 btn(

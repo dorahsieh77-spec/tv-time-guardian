@@ -161,6 +161,16 @@ class MainActivity : Activity() {
         }
         rightCard.addView(btnConfig, makeBtnParams())
 
+        val btnRotatePair = makeTvButton("🔄 更換一次性 6 位數配對碼").apply {
+            setOnClickListener {
+                promptPinThen {
+                    prefs.rotatePairingCode()
+                    refreshDashboard()
+                }
+            }
+        }
+        rightCard.addView(btnRotatePair, makeBtnParams())
+
         val btnTestMsg = makeTvButton("📢 測試「大會報告」彈窗").apply {
             setOnClickListener {
                 TvGuardService.instance?.showBroadcastPopup("來吃飯囉")
@@ -223,7 +233,9 @@ class MainActivity : Activity() {
         val hasNotif = TvNotificationListener.isConnected
         val hasUsage = hasUsageStatsPermission()
         val hasToken = prefs.botToken.isNotBlank()
-        val boundCount = prefs.getAllowedChatIds().size
+        val boundChats = prefs.getAllowedChatIds().size
+        val boundUsers = prefs.getAllowedUserIds().size
+        val pairingCode = prefs.getOrCreatePairingCode()
 
         permStatusTv.text = buildString {
             appendLine("${icon(svc != null)} 背景守護服務（Foreground Service）")
@@ -232,10 +244,8 @@ class MainActivity : Activity() {
             appendLine("${icon(hasNotif)} 影片資訊監聽（讀取 YouTube 片名）")
             appendLine("${icon(hasUsage)} 使用量存取權限（HDMI / App 切換偵測）")
             appendLine("${icon(hasToken)} Telegram Bot Token：${if (hasToken) "已設定" else "尚未設定"}")
-            append("${icon(boundCount > 0)} 已綁定家長聊天室／群組：$boundCount 個")
-            if (hasToken && boundCount == 0) {
-                append("\n   → 請在 Telegram 對你的 Bot 傳送 /start 即可自動綁定！")
-            }
+            appendLine("${icon(boundChats > 0 && boundUsers > 0)} 已授權家長：$boundUsers 位（聊天室 $boundChats 個）")
+            append("🔑 一次性配對碼：$pairingCode\n   → 在 Telegram 傳送 /bind $pairingCode 即可授權綁定（用完自動換新）")
         }
 
         val usedMin = prefs.getActiveUsedMinutes()
@@ -251,7 +261,7 @@ class MainActivity : Activity() {
             appendLine("• 平日／假日上限：${prefs.weekdayLimitMinutes} 分 ／ ${prefs.weekendLimitMinutes} 分")
             appendLine("• 早晨管制（${prefs.morningStartHour}:00～${prefs.morningEndHour}:00 需同意）：${if (prefs.morningGuardEnabled) "開啟" else "關閉"}")
             appendLine("• Shorts 規則：${prefs.shortsMode.label}")
-            append("• 家長 PIN 碼：已設定（4 位數）")
+            append("• 家長 PIN 碼：${if (prefs.parentPin == "0000") "⚠️ 尚未修改預設值" else "已設定（••••）"}")
         }
     }
 
@@ -285,6 +295,15 @@ class MainActivity : Activity() {
             onSuccess()
             return
         }
+        val lockoutSec = prefs.getTvPinLockoutRemainingSec()
+        if (lockoutSec > 0) {
+            AlertDialog.Builder(this)
+                .setTitle("🔒 PIN 鍵盤已暫時鎖定")
+                .setMessage("連續輸入錯誤次數過多，請等待約 ${(lockoutSec + 59) / 60} 分鐘後再試。")
+                .setPositiveButton("知道了", null)
+                .show()
+            return
+        }
         val input = EditText(this).apply {
             hint = "輸入 4 位數家長 PIN 碼"
             inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD
@@ -294,7 +313,15 @@ class MainActivity : Activity() {
             .setView(input)
             .setPositiveButton("確認") { _, _ ->
                 if (input.text.toString().trim() == prefs.parentPin) {
+                    prefs.resetTvPinFailures()
                     onSuccess()
+                } else {
+                    val (_, lockedOut) = prefs.recordTvPinFailure()
+                    if (lockedOut) {
+                        TvGuardService.instance?.botController?.notifyParents(
+                            "⚠️ 安全提醒：電視設定頁連續輸入錯誤家長 PIN 碼 5 次，已自動鎖定 PIN 鍵盤 5 分鐘！"
+                        )
+                    }
                 }
             }
             .setNegativeButton("取消", null)
@@ -307,13 +334,11 @@ class MainActivity : Activity() {
             setPadding(dp(24), dp(16), dp(24), dp(8))
         }
         val tokenInput = EditText(this).apply {
-            hint = "Telegram Bot Token (from @BotFather)"
-            setText(prefs.botToken)
+            hint = "Telegram Bot Token（留空代表不變更）"
         }
         val pinInput = EditText(this).apply {
-            hint = "4 位數家長 PIN 碼（例如 1234）"
-            inputType = InputType.TYPE_CLASS_NUMBER
-            setText(prefs.parentPin)
+            hint = "新 4 位數家長 PIN 碼（留空代表不變更）"
+            inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD
         }
         layout.addView(tokenInput)
         layout.addView(pinInput)

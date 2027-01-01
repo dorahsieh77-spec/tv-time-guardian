@@ -28,6 +28,8 @@ class GuardPrefs(context: Context) {
         private const val KEY_ALLOWED_CHAT_IDS = "allowed_chat_ids"
         private const val KEY_ALLOWED_USER_IDS = "allowed_user_ids"
         private const val KEY_PAIRING_CODE = "pairing_code"
+        private const val KEY_PAIRING_CODE_EXPIRES_AT = "pairing_code_expires_at"
+        private const val PAIRING_CODE_TTL_MS = 5 * 60_000L
         private const val KEY_LAST_UPDATE_ID = "last_update_id"
         private const val KEY_PARENT_PIN = "parent_pin"
         private const val KEY_PARENT_PIN_HASH = "parent_pin_hash"
@@ -217,21 +219,45 @@ class GuardPrefs(context: Context) {
         return getAllowedChatIds().contains(chatId) && getAllowedUserIds().contains(userId)
     }
 
-    fun getOrCreatePairingCode(): String {
+    fun hasAnyAuthorizedParent(): Boolean {
+        return getAllowedChatIds().isNotEmpty() && getAllowedUserIds().isNotEmpty()
+    }
+
+    /**
+     * Generates a fresh 6-digit OTP pairing code valid for 5 minutes.
+     * Should only be called after PIN verification (or during initial unbound setup).
+     */
+    fun generateExpiringPairingCode(): String {
         synchronized(lock) {
-            val existing = prefs.getString(KEY_PAIRING_CODE, "") ?: ""
-            if (existing.length == 6 && existing.all { it.isDigit() }) {
-                return existing
-            }
-            return rotatePairingCode()
+            val code = (100000 + SecureRandom().nextInt(900000)).toString()
+            prefs.edit()
+                .putString(KEY_PAIRING_CODE, code)
+                .putLong(KEY_PAIRING_CODE_EXPIRES_AT, System.currentTimeMillis() + PAIRING_CODE_TTL_MS)
+                .apply()
+            return code
         }
     }
 
-    fun rotatePairingCode(): String {
+    fun getActivePairingCodeRemainingSec(): Int {
+        val exp = prefs.getLong(KEY_PAIRING_CODE_EXPIRES_AT, 0L)
+        val diff = exp - System.currentTimeMillis()
+        return if (diff > 0) ((diff + 999L) / 1000L).toInt() else 0
+    }
+
+    fun verifyAndConsumePairingCode(candidate: String): Boolean {
         synchronized(lock) {
-            val code = (100000 + SecureRandom().nextInt(900000)).toString()
-            prefs.edit().putString(KEY_PAIRING_CODE, code).apply()
-            return code
+            val clean = candidate.trim()
+            if (clean.length != 6 || !clean.all { it.isDigit() }) return false
+            val stored = prefs.getString(KEY_PAIRING_CODE, "") ?: ""
+            val exp = prefs.getLong(KEY_PAIRING_CODE_EXPIRES_AT, 0L)
+            if (stored.isEmpty() || System.currentTimeMillis() > exp) return false
+            if (stored != clean) return false
+            // Consume immediately so code can never be reused
+            prefs.edit()
+                .remove(KEY_PAIRING_CODE)
+                .putLong(KEY_PAIRING_CODE_EXPIRES_AT, 0L)
+                .apply()
+            return true
         }
     }
 
@@ -340,28 +366,53 @@ class GuardPrefs(context: Context) {
 
     var morningStartHour: Int
         get() = prefs.getInt(KEY_MORNING_START_HOUR, 4).coerceIn(0, 23)
-        set(value) = prefs.edit().putInt(KEY_MORNING_START_HOUR, value.coerceIn(0, 23)).apply()
+        set(value) = prefs.edit().putInt(KEY_MORNING_START_HOUR, ((value % 24) + 24) % 24).apply()
 
     var morningEndHour: Int
-        get() = prefs.getInt(KEY_MORNING_END_HOUR, 9).coerceIn(1, 24)
-        set(value) = prefs.edit().putInt(KEY_MORNING_END_HOUR, value.coerceIn(1, 24)).apply()
+        get() = prefs.getInt(KEY_MORNING_END_HOUR, 9).coerceIn(0, 23)
+        set(value) = prefs.edit().putInt(KEY_MORNING_END_HOUR, ((value % 24) + 24) % 24).apply()
 
     var morningApprovedDate: String
         get() = prefs.getString(KEY_MORNING_APPROVED_DATE, "") ?: ""
         set(value) = prefs.edit().putString(KEY_MORNING_APPROVED_DATE, value).apply()
 
+    fun formatQuietWindowRange(): String {
+        val s = String.format("%02d:00", morningStartHour)
+        val e = String.format("%02d:00", morningEndHour)
+        return if (morningStartHour > morningEndHour) "$s～隔日 $e" else "$s～$e"
+    }
+
+    private fun currentQuietApprovalToken(): String {
+        val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
+        // Separate evening vs morning approval when window crosses midnight (e.g. 21:00 -> 09:00)
+        return if (morningStartHour > morningEndHour) {
+            val phase = if (hour >= morningStartHour) "pm" else "am"
+            "${todayKey()}:$phase"
+        } else {
+            todayKey()
+        }
+    }
+
     fun isInMorningRestrictedWindow(): Boolean {
         if (!morningGuardEnabled) return false
+        val start = morningStartHour
+        val end = morningEndHour
+        if (start == end) return false
         val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
-        return hour in morningStartHour until morningEndHour
+        return if (start < end) {
+            hour in start until end
+        } else {
+            // Cross-midnight window, e.g. 21:00..09:00
+            hour >= start || hour < end
+        }
     }
 
     fun isMorningLockActive(): Boolean {
-        return isInMorningRestrictedWindow() && morningApprovedDate != todayKey()
+        return isInMorningRestrictedWindow() && morningApprovedDate != currentQuietApprovalToken()
     }
 
     fun approveMorningToday() {
-        morningApprovedDate = todayKey()
+        morningApprovedDate = currentQuietApprovalToken()
     }
 
     var tvUsedSeconds: Int
@@ -609,7 +660,7 @@ class GuardPrefs(context: Context) {
         return when {
             manualFullLock -> "電視休息一下" to "爸爸媽媽先把整台電視鎖起來了（作業模式）"
             isMorningLockActive() ->
-                "早安！先問問爸爸媽媽" to "上午 ${morningStartHour}:00～${morningEndHour}:00 看電視需要先經過爸爸媽媽同意喔"
+                "管制時段！先問問爸爸媽媽" to "${formatQuietWindowRange()} 看電視需要先經過爸爸媽媽同意喔"
             isTimeExpired() && timerScope == TimerScope.FULL_TV ->
                 "電視休息一下" to "今天看電視的時間到囉，讓眼睛休息一下吧！"
             manualYoutubeLock -> "YouTube 休息一下" to "爸爸媽媽先把 YouTube 鎖起來了"
@@ -621,7 +672,7 @@ class GuardPrefs(context: Context) {
     fun getLockRingLabel(): String {
         return when {
             manualFullLock -> "作業時間"
-            isMorningLockActive() -> "早晨管制"
+            isMorningLockActive() -> "時段管制"
             isTimeExpired() -> "時間到了"
             manualYoutubeLock -> "爸爸媽媽鎖的"
             else -> "休息中"

@@ -27,6 +27,8 @@ class GuardPrefs(context: Context) {
         private const val KEY_BOT_TOKEN = "bot_token"
         private const val KEY_ALLOWED_CHAT_IDS = "allowed_chat_ids"
         private const val KEY_ALLOWED_USER_IDS = "allowed_user_ids"
+        private const val KEY_USER_LABELS_JSON = "user_labels_json"
+        private const val KEY_CHAT_LABELS_JSON = "chat_labels_json"
         private const val KEY_PAIRING_CODE = "pairing_code"
         private const val KEY_PAIRING_CODE_EXPIRES_AT = "pairing_code_expires_at"
         private const val PAIRING_CODE_TTL_MS = 5 * 60_000L
@@ -45,6 +47,7 @@ class GuardPrefs(context: Context) {
 
         private const val KEY_TIMER_SCOPE = "timer_scope"
         private const val KEY_SHORTS_MODE = "shorts_mode"
+        private const val KEY_SHORTS_STRICT_DURATION = "shorts_strict_duration"
         private const val KEY_WEEKDAY_LIMIT_MIN = "weekday_limit_min"
         private const val KEY_WEEKEND_LIMIT_MIN = "weekend_limit_min"
         private const val KEY_PROTECT_SETTINGS = "protect_settings"
@@ -203,6 +206,60 @@ class GuardPrefs(context: Context) {
         }
     }
 
+    fun removeAllowedUserId(userId: String): Boolean {
+        synchronized(lock) {
+            val current = getAllowedUserIds().toMutableSet()
+            if (!current.contains(userId) || current.size <= 1) return false
+            current.remove(userId)
+            prefs.edit().putStringSet(KEY_ALLOWED_USER_IDS, current).apply()
+            return true
+        }
+    }
+
+    fun removeAllowedChatId(chatId: String): Boolean {
+        synchronized(lock) {
+            val current = getAllowedChatIds().toMutableSet()
+            if (!current.contains(chatId) || current.size <= 1) return false
+            current.remove(chatId)
+            prefs.edit().putStringSet(KEY_ALLOWED_CHAT_IDS, current).apply()
+            return true
+        }
+    }
+
+    fun setUserLabel(userId: String, label: String) {
+        if (userId.isBlank() || label.isBlank()) return
+        synchronized(lock) {
+            val obj = try { JSONObject(prefs.getString(KEY_USER_LABELS_JSON, "{}") ?: "{}") } catch (_: Exception) { JSONObject() }
+            if (obj.optString(userId) != label) {
+                obj.put(userId, label.take(24))
+                prefs.edit().putString(KEY_USER_LABELS_JSON, obj.toString()).apply()
+            }
+        }
+    }
+
+    fun getUserLabel(userId: String): String {
+        val obj = try { JSONObject(prefs.getString(KEY_USER_LABELS_JSON, "{}") ?: "{}") } catch (_: Exception) { JSONObject() }
+        return obj.optString(userId, "").ifBlank { "家長 #$userId" }
+    }
+
+    fun setChatLabel(chatId: String, label: String) {
+        if (chatId.isBlank() || label.isBlank()) return
+        synchronized(lock) {
+            val obj = try { JSONObject(prefs.getString(KEY_CHAT_LABELS_JSON, "{}") ?: "{}") } catch (_: Exception) { JSONObject() }
+            if (obj.optString(chatId) != label) {
+                obj.put(chatId, label.take(28))
+                prefs.edit().putString(KEY_CHAT_LABELS_JSON, obj.toString()).apply()
+            }
+        }
+    }
+
+    fun getChatLabel(chatId: String): String {
+        val obj = try { JSONObject(prefs.getString(KEY_CHAT_LABELS_JSON, "{}") ?: "{}") } catch (_: Exception) { JSONObject() }
+        val saved = obj.optString(chatId, "")
+        if (saved.isNotBlank()) return saved
+        return if ((chatId.toLongOrNull() ?: 0L) < 0L) "家庭群組 ($chatId)" else "私訊 ($chatId)"
+    }
+
     private fun migrateLegacyPrivateChatsToUsersLocked() {
         val users = prefs.getStringSet(KEY_ALLOWED_USER_IDS, emptySet()) ?: emptySet()
         if (users.isNotEmpty()) return
@@ -335,6 +392,14 @@ class GuardPrefs(context: Context) {
     var shortsMode: ShortsMode
         get() = ShortsMode.fromCode(prefs.getString(KEY_SHORTS_MODE, ShortsMode.BLOCK.code))
         set(value) = prefs.edit().putString(KEY_SHORTS_MODE, value.code).apply()
+
+    /**
+     * true = 嚴格判定（Shorts 介面／標籤＋5~62秒片長輔助）
+     * false = 精準判定（僅依 Shorts 播放介面特徵與 #shorts 標籤，避免誤判一般短片）
+     */
+    var shortsStrictDuration: Boolean
+        get() = prefs.getBoolean(KEY_SHORTS_STRICT_DURATION, true)
+        set(value) = prefs.edit().putBoolean(KEY_SHORTS_STRICT_DURATION, value).apply()
 
     var weekdayLimitMinutes: Int
         get() = prefs.getInt(KEY_WEEKDAY_LIMIT_MIN, 30).coerceIn(5, 600)

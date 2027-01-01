@@ -97,6 +97,15 @@ HDMI3_NAME="HDMI 3（Switch）" \
 
 ---
 
+## 📱 實測機型與相容性說明
+
+- **已完整實測機型**：峻銀 75 吋 4K QLED Google TV（`AiPro4K`，MediaTek MT9676，Android TV 14）。
+- **通用功能（適用大多數 Google TV / Android TV 8.0～14）**：整台電視／YouTube 計時、全螢幕鎖定與靜音、早晨管制、Telegram 遠端遙控、大會報告彈窗、答題挑戰加時、YouTube 片名監聽。
+- **精準 HDMI 1/2/3 編號辨識**：目前針對 MediaTek Google TV 系統訊號源事件做過實測對應，其他品牌（Sony、TCL、Philips 等）會自動退回畫面文字偵測或顯示為「HDMI ／ 電視節目」（歡迎提 PR 回報各品牌對應代號！）。
+- **外接電視棒提醒**：若安裝於 Chromecast with Google TV 等外接電視棒，僅能鎖住電視棒本身的畫面與 App，無法攔截電視本體切換至其他 HDMI 訊號源。
+
+---
+
 ## 🛠️ 自行編譯 APK
 
 需要 **JDK 17** 與 **Android SDK (API 34)**：

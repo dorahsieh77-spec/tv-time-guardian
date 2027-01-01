@@ -36,6 +36,7 @@ class TvOverlays(
     private val onDismissYoutubeLock: () -> Unit,
     private val onKidRequestMoreTime: () -> Unit,
     private val onParentPinUnlocked: () -> Unit,
+    private val onPinBruteForceLocked: () -> Unit,
     private val onQuizChallengePassed: () -> Unit,
     private val onQuizChallengeFailed: (correctCount: Int, missedQuestion: String, correctAns: String) -> Unit
 ) {
@@ -1032,7 +1033,19 @@ class TvOverlays(
             }
         }
 
+        fun formatLockoutText(remSec: Int): String {
+            val m = remSec / 60
+            val s = remSec % 60
+            return "🔒 連續輸錯 5 次，PIN 鍵盤暫時鎖定（剩 ${m} 分 ${s} 秒）"
+        }
+
         fun appendDigit(d: Int) {
+            val lockoutSec = prefs.getTvPinLockoutRemainingSec()
+            if (lockoutSec > 0) {
+                playTone(ToneGenerator.TONE_PROP_NACK, 260)
+                statusTv?.text = formatLockoutText(lockoutSec)
+                return
+            }
             if (entered.length >= 4) return
             entered.append(d)
             statusTv?.text = ""
@@ -1040,12 +1053,20 @@ class TvOverlays(
             if (entered.length == 4) {
                 val code = entered.toString()
                 if (code == prefs.parentPin) {
+                    prefs.resetTvPinFailures()
                     playTone(ToneGenerator.TONE_PROP_ACK, 180)
                     onClose()
                     onParentPinUnlocked()
                 } else {
                     playTone(ToneGenerator.TONE_PROP_NACK, 300)
-                    statusTv?.text = "❌ PIN 碼錯誤，請重新輸入"
+                    val (fails, lockedOut) = prefs.recordTvPinFailure()
+                    if (lockedOut) {
+                        statusTv?.text = formatLockoutText(prefs.getTvPinLockoutRemainingSec())
+                        onPinBruteForceLocked()
+                    } else {
+                        val remainTries = (5 - fails).coerceAtLeast(1)
+                        statusTv?.text = "❌ PIN 碼錯誤（還剩 $remainTries 次機會）"
+                    }
                     mainHandler.postDelayed({
                         entered.clear()
                         refreshDots()
@@ -1173,10 +1194,12 @@ class TvOverlays(
             ).apply { topMargin = dp(16) }
         )
 
+        val initLockout = prefs.getTvPinLockoutRemainingSec()
         val errTv = TextView(context).apply {
-            text = ""
+            text = if (initLockout > 0) formatLockoutText(initLockout) else ""
             setTextColor(Color.parseColor("#FCA5A5"))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+            gravity = Gravity.CENTER
             setPadding(0, dp(10), 0, dp(10))
         }
         statusTv = errTv

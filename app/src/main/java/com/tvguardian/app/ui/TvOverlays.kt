@@ -1052,7 +1052,7 @@ class TvOverlays(
             refreshDots()
             if (entered.length == 4) {
                 val code = entered.toString()
-                if (code == prefs.parentPin) {
+                if (prefs.verifyParentPin(code)) {
                     prefs.resetTvPinFailures()
                     playTone(ToneGenerator.TONE_PROP_ACK, 180)
                     onClose()

@@ -181,6 +181,9 @@ class TvGuardService : Service() {
             onParentPinUnlocked = {
                 handleParentPinUnlocked()
             },
+            onPinBruteForceLocked = {
+                botController.notifyParents("⚠️ 安全提醒：電視端連續輸入錯誤家長 PIN 碼 5 次，已自動鎖定 PIN 鍵盤 5 分鐘！")
+            },
             onQuizChallengePassed = {
                 handleQuizChallengePassed()
             },

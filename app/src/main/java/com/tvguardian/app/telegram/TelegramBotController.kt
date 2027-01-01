@@ -224,49 +224,81 @@ class TelegramBotController(
 
     private fun handleMessage(api: TelegramApiClient, message: JSONObject) {
         val chat = message.optJSONObject("chat") ?: return
+        val from = message.optJSONObject("from") ?: return
         val chatId = chat.optLong("id", 0L).toString()
+        val userId = from.optLong("id", 0L).toString()
+        val userName = from.optString("first_name", "").ifBlank { from.optString("username", "家長") }
         val text = message.optString("text", "").trim()
         val document = message.optJSONObject("document")
-        if (chatId == "0" || (text.isEmpty() && document == null)) return
+        if (chatId == "0" || userId == "0" || (text.isEmpty() && document == null)) return
 
-        val allowed = prefs.getAllowedChatIds()
         val cmd = text.split(" ").firstOrNull()?.substringBefore("@")?.lowercase() ?: ""
 
-        // Handle binding
+        // Handle binding with 6-digit one-time pairing code displayed on TV screen (never auto-bind!)
         if (cmd == "/bind") {
-            val argPin = text.removePrefix("/bind").trim().substringAfter(" ", text.removePrefix("/bind").trim()).trim()
-            if (allowed.isEmpty() || argPin == prefs.parentPin) {
+            val lockoutSec = prefs.getBindLockoutRemainingSec()
+            if (lockoutSec > 0) {
+                val mins = (lockoutSec + 59) / 60
+                api.sendMessage(chatId, "🔒 配對碼連續輸入錯誤過多，請於 $mins 分鐘後再試。")
+                return
+            }
+            val codeArg = text.split(Regex("\\s+")).getOrNull(1)?.trim() ?: ""
+            val expectedCode = prefs.getOrCreatePairingCode()
+            if (codeArg.isNotEmpty() && codeArg == expectedCode) {
+                prefs.resetBindFailures()
                 prefs.addAllowedChatId(chatId)
+                prefs.addAllowedUserId(userId)
+                prefs.rotatePairingCode()
                 api.sendMessage(
                     chatId,
-                    "✅ 綁定成功！這個聊天室／群組現在可以控制家裡的 Google TV 了。\n\n" + buildDashboardText(),
+                    "✅ 綁定成功！已授權家長帳號「$userName」與此聊天室控制電視（一次性配對碼已作廢並自動換新）。\n" +
+                        "💡 如需再授權另一位家長，請查看電視畫面上的新配對碼，或在群組中由已授權家長回覆對方訊息傳送 /addparent。\n\n" +
+                        buildDashboardText(),
                     buildMainKeyboard()
                 )
             } else {
-                api.sendMessage(chatId, "❌ PIN 碼不正確，請輸入 `/bind 你的4位數PIN碼`")
+                val (fails, lockedOut) = prefs.recordBindFailure()
+                if (lockedOut) {
+                    api.sendMessage(chatId, "🔒 配對碼連續輸入錯誤 5 次，已鎖定綁定功能 5 分鐘。")
+                    notifyParents("⚠️ 安全提醒：Telegram 有人嘗試綁定並連續輸入錯誤配對碼 5 次，已自動鎖定 /bind 功能 5 分鐘。")
+                } else {
+                    val left = (5 - fails).coerceAtLeast(1)
+                    api.sendMessage(
+                        chatId,
+                        "❌ 一次性配對碼錯誤（還剩 $left 次機會）。\n請查看電視上「電視時間管家」畫面顯示的 6 位數配對碼，輸入：/bind <6位數配對碼>"
+                    )
+                }
             }
             return
         }
 
-        // First-time auto-bind on /start if no chat has been bound yet
-        if (allowed.isEmpty() && (cmd == "/start" || cmd == "/menu" || cmd == "/status")) {
-            prefs.addAllowedChatId(chatId)
-            api.sendMessage(
-                chatId,
-                "🎉 已自動綁定為管理聊天室！\n若之後想再加入其他家人或家庭群組，在群組內輸入 `/bind ${prefs.parentPin}` 即可。\n\n" + buildDashboardText(),
-                buildMainKeyboard()
-            )
-            return
-        }
-
-        if (!allowed.contains(chatId)) {
+        // Reject unauthorized chat OR unauthorized user (even inside a bound family group!)
+        if (!prefs.isAuthorizedActor(chatId, userId)) {
             if (cmd == "/start") {
-                api.sendMessage(chatId, "🔒 此電視管家已綁定管理員。如要加入這個群組或帳號，請輸入：/bind <家長PIN碼>")
+                val msg = if (prefs.getAllowedChatIds().contains(chatId)) {
+                    "🔒 此群組已綁定，但你的帳號尚未加入家長白名單。\n請由已授權的家長在群組中回覆你的訊息並傳送 /addparent，或使用電視畫面上的 6 位數一次性配對碼傳送 /bind <配對碼>。"
+                } else {
+                    "🔒 此電視時間管家尚未綁定你的帳號。\n請打開電視上的「📺 電視時間管家」查看 6 位數一次性配對碼，然後在這裡傳送：\n/bind <6位數配對碼>"
+                }
+                api.sendMessage(chatId, msg)
             }
             return
         }
 
-        // Authorized parent chat!
+        // Authorized parent in authorized chat!
+        // Allow an authorized parent to whitelist another parent in a family group by replying with /addparent
+        if (cmd == "/addparent") {
+            val replyFrom = message.optJSONObject("reply_to_message")?.optJSONObject("from")
+            val targetId = replyFrom?.optLong("id", 0L)?.toString() ?: "0"
+            val targetName = replyFrom?.optString("first_name", "")?.ifBlank { replyFrom.optString("username", "家長") } ?: ""
+            if (targetId != "0" && !replyFrom!!.optBoolean("is_bot", false)) {
+                prefs.addAllowedUserId(targetId)
+                api.sendMessage(chatId, "✅ 已將「$targetName」加入家長操作白名單！現在他也可以在此群組操作電視管家了。")
+            } else {
+                api.sendMessage(chatId, "💡 請「回覆」另一位家長在群組發出的訊息，並輸入 `/addparent` 即可將對方加入白名單。")
+            }
+            return
+        }
         // Handle uploaded quiz bank document (.txt / .csv / .json)
         if (document != null) {
             val fileId = document.optString("file_id", "")
@@ -349,12 +381,13 @@ class TelegramBotController(
     private fun handleCallback(api: TelegramApiClient, callback: JSONObject) {
         val cbId = callback.optString("id", "")
         val data = callback.optString("data", "")
+        val userId = callback.optJSONObject("from")?.optLong("id", 0L)?.toString() ?: "0"
         val msg = callback.optJSONObject("message") ?: return
         val chatId = msg.optJSONObject("chat")?.optLong("id", 0L)?.toString() ?: return
         val messageId = msg.optLong("message_id", 0L)
 
-        if (!prefs.getAllowedChatIds().contains(chatId)) {
-            api.answerCallbackQuery(cbId, "未授權的聊天室")
+        if (!prefs.isAuthorizedActor(chatId, userId)) {
+            api.answerCallbackQuery(cbId, "🔒 僅限已授權的家長帳號操作喔！")
             return
         }
 
@@ -714,7 +747,8 @@ class TelegramBotController(
             appendLine("• Shorts 規則：${prefs.shortsMode.label}")
             appendLine("• 早晨管制（${prefs.morningStartHour}:00～${prefs.morningEndHour}:00 需同意）：${if (prefs.morningGuardEnabled) "開啟" else "關閉"}")
             appendLine("• 鎖定時防進系統設定：${if (prefs.protectSettingsWhileLocked) "開啟" else "關閉"}")
-            append("• 電視端家長 PIN 碼：${prefs.parentPin}")
+            appendLine("• 已授權家長帳號：${prefs.getAllowedUserIds().size} 位（聊天室 ${prefs.getAllowedChatIds().size} 個）")
+            append("• 電視端家長 PIN 碼：${if (prefs.parentPin == "0000") "⚠️ 尚未修改預設值（請儘速更改）" else "已設定（••••）"}")
         }
     }
 

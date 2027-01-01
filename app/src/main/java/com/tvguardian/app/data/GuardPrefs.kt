@@ -10,6 +10,7 @@ import com.tvguardian.app.model.TimerScope
 import com.tvguardian.app.model.WatchEntry
 import org.json.JSONArray
 import org.json.JSONObject
+import java.security.MessageDigest
 import java.security.SecureRandom
 import java.text.SimpleDateFormat
 import java.util.Calendar
@@ -29,6 +30,9 @@ class GuardPrefs(context: Context) {
         private const val KEY_PAIRING_CODE = "pairing_code"
         private const val KEY_LAST_UPDATE_ID = "last_update_id"
         private const val KEY_PARENT_PIN = "parent_pin"
+        private const val KEY_PARENT_PIN_HASH = "parent_pin_hash"
+        private const val KEY_PARENT_PIN_SALT = "parent_pin_salt"
+        private const val KEY_PIN_IS_CUSTOM = "pin_is_custom"
 
         private const val KEY_PIN_FAIL_COUNT = "pin_fail_count"
         private const val KEY_PIN_LOCKOUT_UNTIL = "pin_lockout_until"
@@ -72,6 +76,7 @@ class GuardPrefs(context: Context) {
         private const val KEY_QUIZ_BANK_JSON = "quiz_bank_json"
         private const val KEY_QUIZ_BANK_INITIALIZED = "quiz_bank_initialized"
         private const val KEY_LOCK_ROUND_ID = "lock_round_id"
+        private const val KEY_WAS_LOCKED_PERSISTED = "was_locked_persisted"
         private const val KEY_CHALLENGE_USED_ROUND_ID = "challenge_used_round_id"
         private const val KEY_QUIZ_EXHAUSTED_AFTER_WIN = "quiz_exhausted_after_win"
     }
@@ -113,11 +118,53 @@ class GuardPrefs(context: Context) {
         set(value) = prefs.edit().putString(KEY_BOT_TOKEN, value.trim()).apply()
 
     var parentPin: String
-        get() = prefs.getString(KEY_PARENT_PIN, "0000") ?: "0000"
+        get() = if (isDefaultPin()) "0000" else "••••"
         set(value) {
             val digits = value.filter { it.isDigit() }.take(4).padStart(4, '0')
-            prefs.edit().putString(KEY_PARENT_PIN, digits).apply()
+            saveHashedPin(digits)
         }
+
+    fun isDefaultPin(): Boolean {
+        migrateLegacyPlaintextPinIfNeeded()
+        return !prefs.getBoolean(KEY_PIN_IS_CUSTOM, false) && verifyParentPin("0000")
+    }
+
+    fun verifyParentPin(candidate: String): Boolean {
+        val clean = candidate.trim()
+        if (clean.length != 4 || !clean.all { it.isDigit() }) return false
+        migrateLegacyPlaintextPinIfNeeded()
+        val storedHash = prefs.getString(KEY_PARENT_PIN_HASH, "") ?: ""
+        val salt = prefs.getString(KEY_PARENT_PIN_SALT, "") ?: ""
+        if (storedHash.isEmpty() || salt.isEmpty()) {
+            return clean == "0000"
+        }
+        return sha256Hex("$salt:$clean") == storedHash
+    }
+
+    private fun saveHashedPin(digits: String) {
+        synchronized(lock) {
+            val saltBytes = ByteArray(16)
+            SecureRandom().nextBytes(saltBytes)
+            val salt = saltBytes.joinToString("") { "%02x".format(it) }
+            val hash = sha256Hex("$salt:$digits")
+            prefs.edit()
+                .putString(KEY_PARENT_PIN_SALT, salt)
+                .putString(KEY_PARENT_PIN_HASH, hash)
+                .putBoolean(KEY_PIN_IS_CUSTOM, digits != "0000")
+                .remove(KEY_PARENT_PIN) // Wipe any legacy plaintext PIN
+                .apply()
+        }
+    }
+
+    private fun migrateLegacyPlaintextPinIfNeeded() {
+        val legacy = prefs.getString(KEY_PARENT_PIN, null) ?: return
+        saveHashedPin(legacy.filter { it.isDigit() }.take(4).padStart(4, '0'))
+    }
+
+    private fun sha256Hex(input: String): String {
+        val bytes = MessageDigest.getInstance("SHA-256").digest(input.toByteArray(Charsets.UTF_8))
+        return bytes.joinToString("") { "%02x".format(it) }
+    }
 
     var lastUpdateId: Long
         get() = prefs.getLong(KEY_LAST_UPDATE_ID, 0L)
@@ -401,6 +448,10 @@ class GuardPrefs(context: Context) {
     var currentLockRoundId: Long
         get() = prefs.getLong(KEY_LOCK_ROUND_ID, 1L)
         private set(value) = prefs.edit().putLong(KEY_LOCK_ROUND_ID, value).apply()
+
+    var wasLockedPersisted: Boolean
+        get() = prefs.getBoolean(KEY_WAS_LOCKED_PERSISTED, false)
+        set(value) = prefs.edit().putBoolean(KEY_WAS_LOCKED_PERSISTED, value).apply()
 
     var challengeUsedRoundId: Long
         get() = prefs.getLong(KEY_CHALLENGE_USED_ROUND_ID, 0L)

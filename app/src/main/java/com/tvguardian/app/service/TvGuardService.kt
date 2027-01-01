@@ -23,6 +23,7 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
+import android.os.SystemClock
 import android.provider.Settings
 import com.tvguardian.app.data.GuardPrefs
 import com.tvguardian.app.model.ActiveLockMode
@@ -122,7 +123,7 @@ class TvGuardService : Service() {
 
     private var youtubeOverlayDismissedByUser = false
     private var lastLockEnforceActivityMs = 0L
-    private var wasLockedLastTick = false
+    private var lastCountElapsedMs = 0L
 
     private var audioMutedByLock = false
     private var savedMusicVolume = -1
@@ -265,10 +266,12 @@ class TvGuardService : Service() {
         mainHandler.post {
             val lockMode = prefs.computeActiveLockMode()
         val isNowLocked = lockMode != ActiveLockMode.NONE
-        if (isNowLocked && !wasLockedLastTick) {
+        if (isNowLocked && !prefs.wasLockedPersisted) {
             prefs.startNewLockRound()
         }
-        wasLockedLastTick = isNowLocked
+        if (prefs.wasLockedPersisted != isNowLocked) {
+            prefs.wasLockedPersisted = isNowLocked
+        }
             if (lockMode == ActiveLockMode.FULL_TV && pkg != packageName) {
                 enforceFullTvLock()
             } else if (lockMode == ActiveLockMode.YOUTUBE_ONLY) {
@@ -353,14 +356,17 @@ class TvGuardService : Service() {
 
         val lockMode = prefs.computeActiveLockMode()
         val isNowLocked = lockMode != ActiveLockMode.NONE
-        if (isNowLocked && !wasLockedLastTick) {
+        if (isNowLocked && !prefs.wasLockedPersisted) {
             prefs.startNewLockRound()
         }
-        wasLockedLastTick = isNowLocked
+        if (prefs.wasLockedPersisted != isNowLocked) {
+            prefs.wasLockedPersisted = isNowLocked
+        }
 
         // 1. Handle lock enforcement first
         when (lockMode) {
             ActiveLockMode.FULL_TV -> {
+                lastCountElapsedMs = 0L
                 overlays.updateBonusCountdown(null)
                 enforceFullTvLock()
                 return
@@ -390,6 +396,7 @@ class TvGuardService : Service() {
         // 2. If screen off or screensaver or inside our own visible UI, do not count
         val ownUiVisible = MainActivity.isResumed || LockScreenActivity.isResumed
         if (!snapshot.isScreenOn || snapshot.isDreaming || ownUiVisible) {
+            lastCountElapsedMs = 0L
             overlays.updateBonusCountdown(null)
             return
         }
@@ -402,40 +409,56 @@ class TvGuardService : Service() {
             handleShortDetected(snapshot)
         }
 
-        // 5. Count time if not temporarily unlocked by parent AND no broadcast popup is blocking the screen
+        // 5. Count time using monotonic SystemClock.elapsedRealtime() so extra tick() calls never double-count
         if (!prefs.isParentTemporarilyUnlocked() && !overlays.isBroadcastMessageShowing()) {
-            // Handle exact timed break granted during manual lock
-            val grantRem = prefs.timedGrantRemainingSec
-            if (grantRem > 0) {
-                val nextGrant = grantRem - 1
-                prefs.timedGrantRemainingSec = nextGrant
-                if (nextGrant in 61..300 && !prefs.warned5Min) {
-                    prefs.warned5Min = true
-                    overlays.showWarningBanner("⏰ 提醒：加時時間還剩 5 分鐘喔！")
-                } else if (nextGrant in 1..60 && !prefs.warned1Min) {
-                    prefs.warned1Min = true
-                    overlays.showWarningBanner("⏰ 最後提醒：加時還剩 1 分鐘就要鎖回電視囉！")
-                } else if (nextGrant <= 0) {
-                    prefs.timedGrantRemainingSec = -1
-                    prefs.showBonusTimer = false
-                    overlays.updateBonusCountdown(null)
-                    enforceFullTvLock()
-                    botController.notifyParents("⏰ 剛剛加給小朋友的臨時時間已到，已自動重新鎖住整台電視。")
-                    return
+            val nowElapsed = SystemClock.elapsedRealtime()
+            val deltaSec = if (lastCountElapsedMs <= 0L) {
+                lastCountElapsedMs = nowElapsed
+                0
+            } else {
+                val elapsed = ((nowElapsed - lastCountElapsedMs) / 1000L).toInt().coerceIn(0, 5)
+                if (elapsed > 0) {
+                    lastCountElapsedMs += elapsed * 1000L
+                }
+                elapsed
+            }
+
+            if (deltaSec > 0) {
+                // Handle exact timed break granted during manual lock
+                val grantRem = prefs.timedGrantRemainingSec
+                if (grantRem > 0) {
+                    val nextGrant = (grantRem - deltaSec).coerceAtLeast(0)
+                    prefs.timedGrantRemainingSec = nextGrant
+                    if (nextGrant in 61..300 && !prefs.warned5Min) {
+                        prefs.warned5Min = true
+                        overlays.showWarningBanner("⏰ 提醒：加時時間還剩 5 分鐘喔！")
+                    } else if (nextGrant in 1..60 && !prefs.warned1Min) {
+                        prefs.warned1Min = true
+                        overlays.showWarningBanner("⏰ 最後提醒：加時還剩 1 分鐘就要鎖回電視囉！")
+                    } else if (nextGrant <= 0) {
+                        prefs.timedGrantRemainingSec = -1
+                        prefs.showBonusTimer = false
+                        lastCountElapsedMs = 0L
+                        overlays.updateBonusCountdown(null)
+                        enforceFullTvLock()
+                        botController.notifyParents("⏰ 剛剛加給小朋友的臨時時間已到，已自動重新鎖住整台電視。")
+                        return
+                    }
+                }
+
+                unsavedTvSeconds += deltaSec
+                if (snapshot.isYoutube) {
+                    unsavedYtSeconds += deltaSec
+                }
+
+                if (unsavedTvSeconds >= 5 || unsavedYtSeconds >= 5) {
+                    flushCounters()
+                } else {
+                    evaluateTimerThresholds()
                 }
             }
-
-            unsavedTvSeconds += 1
-            if (snapshot.isYoutube) {
-                unsavedYtSeconds += 1
-            }
-
-            if (unsavedTvSeconds >= 5 || unsavedYtSeconds >= 5) {
-                flushCounters()
-            } else {
-                // Still evaluate threshold using in-memory total for exact 1-second responsiveness
-                evaluateTimerThresholds()
-            }
+        } else {
+            lastCountElapsedMs = 0L
         }
 
         // 6. Update compact top-right bonus countdown timer if bonus time is active
@@ -725,17 +748,16 @@ class TvGuardService : Service() {
     }
 
     private fun handleParentPinUnlocked() {
+        // Keep manualFullLock / manualYoutubeLock intact so lock automatically resumes after 30 min!
         prefs.tempParentUnlockUntilMs = System.currentTimeMillis() + 30 * 60_000L
-        prefs.manualFullLock = false
-        prefs.manualYoutubeLock = false
         if (prefs.isInMorningRestrictedWindow()) {
             prefs.approveMorningToday()
         }
         restoreAudioIfNeeded()
         overlays.hideLockOverlay()
         LockScreenActivity.finishIfActive()
-        overlays.showWarningBanner("🔑 家長已透過 PIN 碼暫時解鎖 30 分鐘")
-        botController.notifyParents("🔑 已在電視端輸入家長 PIN 碼，暫時解鎖 30 分鐘。")
+        overlays.showWarningBanner("🔑 家長已透過 PIN 碼暫時解鎖 30 分鐘（時間到自動恢復原鎖定規則）")
+        botController.notifyParents("🔑 已在電視端輸入家長 PIN 碼，暫時解鎖 30 分鐘（30 分鐘後將自動恢復原本的鎖定狀態）。")
     }
 
     private fun handleQuizChallengePassed() {
